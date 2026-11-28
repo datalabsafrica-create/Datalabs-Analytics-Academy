@@ -35,9 +35,56 @@ import {
 } from '../lib/firebase';
 
 const BOOTSTRAPPED_ADMIN_EMAIL = 'cm776773934@gmail.com';
+const GUEST_ID_KEY = 'd2d_guest_id_v1';
+const GUEST_STATE_KEY = 'd2d_guest_state_v1';
+
+interface GuestState {
+  enrollments: Enrollment[];
+  payments: PaymentRecord[];
+  certificates: Certificate[];
+}
+
+function getOrCreateGuestId(): string {
+  try {
+    const existing = localStorage.getItem(GUEST_ID_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{4,64}$/.test(existing)) {
+      return existing;
+    }
+    const created = `guest_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    localStorage.setItem(GUEST_ID_KEY, created);
+    return created;
+  } catch {
+    return 'guest_browser_learner';
+  }
+}
+
+function loadGuestState(): GuestState {
+  try {
+    const raw = localStorage.getItem(GUEST_STATE_KEY);
+    if (!raw) return { enrollments: [], payments: [], certificates: [] };
+    const parsed = JSON.parse(raw) as Partial<GuestState>;
+    return {
+      enrollments: Array.isArray(parsed.enrollments) ? parsed.enrollments : [],
+      payments: Array.isArray(parsed.payments) ? parsed.payments : [],
+      certificates: Array.isArray(parsed.certificates) ? parsed.certificates : [],
+    };
+  } catch {
+    return { enrollments: [], payments: [], certificates: [] };
+  }
+}
+
+function saveGuestState(state: GuestState) {
+  try {
+    localStorage.setItem(GUEST_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 interface AppContextType {
   user: User | null | undefined; // undefined while auth resolves
+  guestId: string;
+  activeLearnerId: string;
   authError: string | null;
   signInWithGoogle: () => Promise<boolean>;
   logout: () => Promise<void>;
@@ -57,7 +104,11 @@ interface AppContextType {
     amount: number,
     currency: string
   ) => Promise<void>;
-  generateCertificate: (courseId: string, paymentReference?: string) => Promise<void>;
+  generateCertificate: (
+    courseId: string,
+    paymentReference?: string,
+    recipientName?: string
+  ) => Promise<void>;
   isAdmin: boolean;
 }
 
@@ -70,6 +121,9 @@ function toMillis(val: unknown): number {
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [guestId] = useState<string>(() => getOrCreateGuestId());
+  const [guestState, setGuestState] = useState<GuestState>(() => loadGuestState());
+
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -77,9 +131,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [courses] = useState<Course[]>(defaultCourses);
   const [users, setUsers] = useState<User[]>([]);
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
-  const [payments, setPayments] = useState<PaymentRecord[]>([]);
-  const [certificates, setCertificates] = useState<Certificate[]>([]);
+  const [cloudEnrollments, setCloudEnrollments] = useState<Enrollment[]>([]);
+  const [cloudPayments, setCloudPayments] = useState<PaymentRecord[]>([]);
+  const [cloudCertificates, setCloudCertificates] = useState<Certificate[]>([]);
+
+  useEffect(() => {
+    saveGuestState(guestState);
+  }, [guestState]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
@@ -88,9 +146,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setUser(null);
         setIsAdmin(false);
         setUsers([]);
-        setEnrollments([]);
-        setPayments([]);
-        setCertificates([]);
+        setCloudEnrollments([]);
+        setCloudPayments([]);
+        setCloudCertificates([]);
         return;
       }
 
@@ -164,7 +222,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, []);
 
-  // Attach real-time Firestore listeners once authenticated
+  // Attach real-time Firestore listeners only when authenticated
   useEffect(() => {
     if (!user || !firebaseUser) return;
 
@@ -191,7 +249,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             enrolledAt: toMillis(data.enrolledAt),
           };
         });
-        setEnrollments(list);
+        setCloudEnrollments(list);
       },
       (error) => handleFirestoreError(error, OperationType.LIST, enrollmentsPath)
     );
@@ -216,7 +274,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             issuedAt: toMillis(data.issuedAt),
           };
         });
-        setCertificates(list);
+        setCloudCertificates(list);
       },
       (error) => handleFirestoreError(error, OperationType.LIST, certificatesPath)
     );
@@ -243,7 +301,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             createdAt: toMillis(data.createdAt),
           };
         });
-        setPayments(list);
+        setCloudPayments(list);
       },
       (error) => handleFirestoreError(error, OperationType.LIST, paymentsPath)
     );
@@ -277,6 +335,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user, firebaseUser, isAdmin]);
 
+  const activeLearnerId = user ? user.id : guestId;
+  const enrollments = user ? cloudEnrollments : guestState.enrollments;
+  const payments = user ? cloudPayments : guestState.payments;
+  const certificates = user ? cloudCertificates : guestState.certificates;
+
   const signInWithGoogle = async (): Promise<boolean> => {
     setAuthError(null);
     try {
@@ -300,9 +363,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const enrollCourse = async (courseId: string) => {
-    if (!user) return;
+    if (!user) {
+      setGuestState((prev) => {
+        if (prev.enrollments.some((e) => e.userId === guestId && e.courseId === courseId)) {
+          return prev;
+        }
+        const nextEnrollment: Enrollment = {
+          id: `${guestId}_${courseId}`,
+          courseId,
+          userId: guestId,
+          progress: 0,
+          completedModules: [],
+          isCompleted: false,
+          isPaidForCertificate: false,
+          paymentProvider: 'none',
+          paymentReference: '',
+          enrolledAt: Date.now(),
+        };
+        return { ...prev, enrollments: [...prev.enrollments, nextEnrollment] };
+      });
+      return;
+    }
+
     const enrollmentId = `${user.id}_${courseId}`;
-    const existing = enrollments.find((e) => e.userId === user.id && e.courseId === courseId);
+    const existing = cloudEnrollments.find((e) => e.userId === user.id && e.courseId === courseId);
     if (existing) return;
 
     const enrollmentRef = doc(db, 'enrollments', enrollmentId);
@@ -330,13 +414,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     moduleId: string,
     isModuleCompleted: boolean
   ) => {
-    if (!user) return;
     const course = courses.find((c) => c.id === courseId);
     if (!course) return;
 
+    if (!user) {
+      setGuestState((prev) => {
+        const nextEnrollments = [...prev.enrollments];
+        let idx = nextEnrollments.findIndex((e) => e.userId === guestId && e.courseId === courseId);
+        if (idx === -1) {
+          nextEnrollments.push({
+            id: `${guestId}_${courseId}`,
+            courseId,
+            userId: guestId,
+            progress: 0,
+            completedModules: [],
+            isCompleted: false,
+            isPaidForCertificate: false,
+            paymentProvider: 'none',
+            paymentReference: '',
+            enrolledAt: Date.now(),
+          });
+          idx = nextEnrollments.length - 1;
+        }
+
+        const current = { ...nextEnrollments[idx] };
+        const completedSet = new Set(current.completedModules);
+        if (isModuleCompleted) completedSet.add(moduleId);
+        else completedSet.delete(moduleId);
+
+        current.completedModules = Array.from(completedSet);
+        current.progress = Math.round((current.completedModules.length / course.modules.length) * 100);
+        current.isCompleted = current.progress === 100;
+        nextEnrollments[idx] = current;
+
+        return { ...prev, enrollments: nextEnrollments };
+      });
+      return;
+    }
+
     const enrollmentId = `${user.id}_${courseId}`;
     const enrollmentRef = doc(db, 'enrollments', enrollmentId);
-    let current = enrollments.find((e) => e.userId === user.id && e.courseId === courseId);
+    let current = cloudEnrollments.find((e) => e.userId === user.id && e.courseId === courseId);
 
     if (!current) {
       await enrollCourse(courseId);
@@ -381,8 +499,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     amount: number,
     currency: string
   ) => {
-    if (!user) return;
     const sanitizedRef = reference.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+
+    if (!user) {
+      setGuestState((prev) => {
+        const nextEnrollments = prev.enrollments.map((e) =>
+          e.userId === guestId && e.courseId === courseId
+            ? {
+                ...e,
+                isPaidForCertificate: true,
+                paymentProvider: provider,
+                paymentReference: sanitizedRef,
+              }
+            : e
+        );
+        const paymentRecord: PaymentRecord = {
+          id: sanitizedRef,
+          userId: guestId,
+          courseId,
+          provider,
+          reference: sanitizedRef,
+          amount,
+          currency: currency.toUpperCase(),
+          status: 'verified',
+          createdAt: Date.now(),
+        };
+        return {
+          ...prev,
+          enrollments: nextEnrollments,
+          payments: [...prev.payments, paymentRecord],
+        };
+      });
+      return;
+    }
+
     const enrollmentId = `${user.id}_${courseId}`;
     const paymentRef = doc(db, 'payments', sanitizedRef);
     const enrollmentRef = doc(db, 'enrollments', enrollmentId);
@@ -413,22 +563,54 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const generateCertificate = async (courseId: string, paymentReference?: string) => {
-    if (!user) return;
-    const existingCert = certificates.find(
+  const generateCertificate = async (
+    courseId: string,
+    paymentReference?: string,
+    recipientName?: string
+  ) => {
+    const course = courses.find((c) => c.id === courseId);
+    if (!course) return;
+
+    if (!user) {
+      setGuestState((prev) => {
+        if (prev.certificates.some((c) => c.userId === guestId && c.courseId === courseId)) {
+          return prev;
+        }
+        const enrollment = prev.enrollments.find(
+          (e) => e.userId === guestId && e.courseId === courseId
+        );
+        const refToUse = (paymentReference || enrollment?.paymentReference || '')
+          .replace(/[^a-zA-Z0-9_-]/g, '_')
+          .slice(0, 128);
+        if (!refToUse) return prev;
+
+        const cert: Certificate = {
+          id: `CERT-${Math.random().toString(36).substring(2, 10).toUpperCase()}`,
+          courseId,
+          courseTitle: course.title,
+          userId: guestId,
+          recipientName: recipientName?.trim() || 'Academy Graduate',
+          paymentReference: refToUse,
+          issuedAt: Date.now(),
+        };
+        return { ...prev, certificates: [...prev.certificates, cert] };
+      });
+      return;
+    }
+
+    const existingCert = cloudCertificates.find(
       (c) => c.userId === user.id && c.courseId === courseId
     );
     if (existingCert) return;
 
-    const course = courses.find((c) => c.id === courseId);
-    const enrollment = enrollments.find(
+    const enrollment = cloudEnrollments.find(
       (e) => e.userId === user.id && e.courseId === courseId
     );
     const refToUse = (paymentReference || enrollment?.paymentReference || '')
       .replace(/[^a-zA-Z0-9_-]/g, '_')
       .slice(0, 128);
 
-    if (!course || !refToUse) return;
+    if (!refToUse) return;
 
     const certId = `CERT-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
     const certRef = doc(db, 'certificates', certId);
@@ -439,7 +621,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         courseId,
         courseTitle: course.title,
         userId: user.id,
-        recipientName: user.name,
+        recipientName: recipientName?.trim() || user.name,
         paymentReference: refToUse,
         issuedAt: serverTimestamp(),
       });
@@ -452,6 +634,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     <AppContext.Provider
       value={{
         user,
+        guestId,
+        activeLearnerId,
         authError,
         signInWithGoogle,
         logout,

@@ -36,7 +36,7 @@ export function Navbar() {
             <span className="font-bold text-lg tracking-tight">Data2Dollars</span>
           </Link>
 
-          {/* Zone 2: Concise single-line navigation links */}
+          {/* Zone 2: Concise single-line navigation links (open to all learners) */}
           <div className="hidden md:flex items-center gap-6">
             <Link to="/curriculum" className={navLinkClass('/curriculum')}>
               Roadmap
@@ -47,24 +47,20 @@ export function Navbar() {
             <Link to="/resources" className={navLinkClass('/resources')}>
               Resources
             </Link>
-            {user && !isAdmin && (
-              <>
-                <Link to="/dashboard" className={navLinkClass('/dashboard')}>
-                  Dashboard
-                </Link>
-                <Link to="/analyzer" className={navLinkClass('/analyzer')}>
-                  AI Analyst
-                </Link>
-              </>
-            )}
+            <Link to="/dashboard" className={navLinkClass('/dashboard')}>
+              Dashboard
+            </Link>
+            <Link to="/analyzer" className={navLinkClass('/analyzer')}>
+              AI Analyst
+            </Link>
             {user && isAdmin && (
               <Link to="/admin" className={navLinkClass('/admin')}>
-                Admin Panel
+                Admin
               </Link>
             )}
           </div>
 
-          {/* Zone 3: Primary action / account */}
+          {/* Zone 3: Primary action / optional account */}
           <div className="hidden md:flex items-center gap-4 shrink-0">
             {user ? (
               <>
@@ -81,20 +77,12 @@ export function Navbar() {
                 </button>
               </>
             ) : (
-              <>
-                <Link
-                  to="/login"
-                  className="text-sm font-medium text-slate-600 hover:text-slate-900 px-3 py-2 whitespace-nowrap shrink-0"
-                >
-                  Log in
-                </Link>
-                <Link
-                  to="/register"
-                  className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
-                >
-                  Start Free
-                </Link>
-              </>
+              <Link
+                to="/curriculum"
+                className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
+              >
+                Start Learning
+              </Link>
             )}
           </div>
 
@@ -135,61 +123,50 @@ export function Navbar() {
           >
             Resources
           </Link>
+          <Link
+            to="/dashboard"
+            onClick={() => setMobileMenuOpen(false)}
+            className="block px-3 py-2.5 rounded-lg text-sm font-medium text-blue-700 hover:bg-blue-50"
+          >
+            Dashboard
+          </Link>
+          <Link
+            to="/analyzer"
+            onClick={() => setMobileMenuOpen(false)}
+            className="block px-3 py-2.5 rounded-lg text-sm font-medium text-purple-700 hover:bg-purple-50"
+          >
+            AI Analyst
+          </Link>
+
+          {user && isAdmin && (
+            <Link
+              to="/admin"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block px-3 py-2.5 rounded-lg text-sm font-medium text-blue-700 hover:bg-blue-50"
+            >
+              Admin Panel
+            </Link>
+          )}
 
           {user ? (
-            <>
-              {isAdmin ? (
-                <Link
-                  to="/admin"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="block px-3 py-2.5 rounded-lg text-sm font-medium text-blue-700 hover:bg-blue-50"
-                >
-                  Admin Panel
-                </Link>
-              ) : (
-                <>
-                  <Link
-                    to="/dashboard"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2.5 rounded-lg text-sm font-medium text-blue-700 hover:bg-blue-50"
-                  >
-                    My Dashboard
-                  </Link>
-                  <Link
-                    to="/analyzer"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2.5 rounded-lg text-sm font-medium text-purple-700 hover:bg-purple-50"
-                  >
-                    AI Analyst
-                  </Link>
-                </>
-              )}
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between px-3">
-                <span className="text-sm text-slate-500">{user.name}</span>
-                <button
-                  onClick={handleLogout}
-                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-red-600 py-2"
-                >
-                  <LogOut className="w-4 h-4" />
-                  Sign out
-                </button>
-              </div>
-            </>
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between px-3">
+              <span className="text-sm text-slate-500">{user.name}</span>
+              <button
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-red-600 py-2"
+              >
+                <LogOut className="w-4 h-4" />
+                Sign out
+              </button>
+            </div>
           ) : (
-            <div className="pt-2 border-t border-slate-100 flex items-center gap-3 px-3">
+            <div className="pt-2 border-t border-slate-100 px-3">
               <Link
-                to="/login"
+                to="/curriculum"
                 onClick={() => setMobileMenuOpen(false)}
-                className="flex-1 text-center py-2.5 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700"
+                className="block text-center py-2.5 bg-blue-600 text-white rounded-xl text-sm font-semibold"
               >
-                Log in
-              </Link>
-              <Link
-                to="/register"
-                onClick={() => setMobileMenuOpen(false)}
-                className="flex-1 text-center py-2.5 bg-blue-600 text-white rounded-xl text-sm font-semibold"
-              >
-                Start Free
+                Start Learning
               </Link>
             </div>
           )}

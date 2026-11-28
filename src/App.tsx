@@ -16,7 +16,7 @@ import { Curriculum } from './pages/Curriculum';
 import { Resources } from './pages/Resources';
 import { PowerBICurriculum } from './pages/PowerBICurriculum';
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
+function AdminProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user } = useApp();
   if (user === undefined) {
     return (
@@ -44,38 +44,17 @@ export default function App() {
               <Route path="curriculum/power-bi" element={<PowerBICurriculum />} />
               <Route path="course/:id" element={<CourseDetail />} />
               <Route path="course/:courseId/module/:moduleId" element={<ModuleViewer />} />
+              <Route path="dashboard" element={<Dashboard />} />
+              <Route path="certificate/:id" element={<CertificateView />} />
+              <Route path="analyzer" element={<DataAnalyzer />} />
 
-              {/* Protected Routes */}
-              <Route
-                path="dashboard"
-                element={
-                  <ProtectedRoute>
-                    <Dashboard />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="certificate/:id"
-                element={
-                  <ProtectedRoute>
-                    <CertificateView />
-                  </ProtectedRoute>
-                }
-              />
+              {/* Admin-only route */}
               <Route
                 path="admin"
                 element={
-                  <ProtectedRoute>
+                  <AdminProtectedRoute>
                     <AdminDashboard />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="analyzer"
-                element={
-                  <ProtectedRoute>
-                    <DataAnalyzer />
-                  </ProtectedRoute>
+                  </AdminProtectedRoute>
                 }
               />
             </Route>

@@ -25,6 +25,8 @@ export function CertificateView() {
   const [searchParams, setSearchParams] = useSearchParams();
   const {
     user,
+    guestId,
+    activeLearnerId,
     courses,
     enrollments,
     certificates,
@@ -33,8 +35,19 @@ export function CertificateView() {
     generateCertificate,
   } = useApp();
 
+  const recipientStorageKey = courseId ? `d2d_cert_recipient_${courseId}` : '';
+
   const [showPayment, setShowPayment] = useState(false);
   const [flwCurrency, setFlwCurrency] = useState<'UGX' | 'USD'>('UGX');
+  const [recipientName, setRecipientName] = useState<string>(() => {
+    if (!recipientStorageKey) return '';
+    try {
+      return localStorage.getItem(recipientStorageKey) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [receiptEmail, setReceiptEmail] = useState<string>('');
   const [config, setConfig] = useState<PaymentConfig>({
     flutterwaveConfigured: false,
     nowpaymentsConfigured: false,
@@ -49,9 +62,33 @@ export function CertificateView() {
   } | null>(null);
   const [cryptoPaymentId, setCryptoPaymentId] = useState('');
 
+  useEffect(() => {
+    if (user?.name && !recipientName) {
+      setRecipientName(user.name);
+    }
+    if (user?.email && !receiptEmail) {
+      setReceiptEmail(user.email);
+    }
+  }, [user, recipientName, receiptEmail]);
+
+  const updateRecipientName = (val: string) => {
+    setRecipientName(val);
+    if (recipientStorageKey) {
+      try {
+        localStorage.setItem(recipientStorageKey, val);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  };
+
   const course = courses.find((c) => c.id === courseId);
-  const enrollment = enrollments.find((e) => e.courseId === courseId && e.userId === user?.id);
-  const cert = certificates.find((c) => c.courseId === courseId && c.userId === user?.id);
+  const enrollment = enrollments.find(
+    (e) => e.courseId === courseId && e.userId === activeLearnerId
+  );
+  const cert = certificates.find(
+    (c) => c.courseId === courseId && c.userId === activeLearnerId
+  );
 
   useEffect(() => {
     fetch('/api/payments/config')
@@ -68,7 +105,7 @@ export function CertificateView() {
 
   // Automatically verify gateway redirect callbacks (Flutterwave or NOWPayments)
   useEffect(() => {
-    if (!user || !course || !enrollment || cert) return;
+    if (!course || !enrollment || cert) return;
 
     const provider = searchParams.get('provider');
     const flwStatus = searchParams.get('status');
@@ -90,18 +127,17 @@ export function CertificateView() {
         setErrorMsg(null);
         try {
           const token = await getIdToken();
-          if (!token) throw new Error('Session expired. Please sign in again.');
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (token) headers.Authorization = `Bearer ${token}`;
 
           const resp = await fetch('/api/payments/flutterwave/verify', {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
+            headers,
             body: JSON.stringify({
               transactionId: flwTxId,
               txRef: flwTxRef,
               courseId: course.id,
+              guestId,
             }),
           });
           const data = await resp.json();
@@ -116,7 +152,8 @@ export function CertificateView() {
             data.amount,
             data.currency
           );
-          await generateCertificate(course.id, data.reference);
+          const resolvedName = recipientName.trim() || user?.name || 'Academy Graduate';
+          await generateCertificate(course.id, data.reference, resolvedName);
           setSearchParams({}, { replace: true });
         } catch (err: unknown) {
           setErrorMsg(err instanceof Error ? err.message : 'Payment verification failed.');
@@ -131,9 +168,9 @@ export function CertificateView() {
       setCryptoInvoice({ invoiceUrl: '', orderId: npOrderId });
       if (npPaymentId) setCryptoPaymentId(npPaymentId);
     }
-  }, [user, course, enrollment, cert, searchParams]);
+  }, [course, enrollment, cert, searchParams, guestId]);
 
-  if (!user || !course || !enrollment) {
+  if (!course || !enrollment) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-16 text-center text-slate-500">
         Enrollment not found. Please enroll and complete the course modules first.
@@ -158,12 +195,18 @@ export function CertificateView() {
     );
   }
 
-  // If payment already verified in Firestore but certificate doc wasn't issued yet
+  const resolvedRecipientName = recipientName.trim() || user?.name || '';
+
+  // If payment already verified in Firestore/localStorage but certificate wasn't issued yet
   const handleIssueAlreadyPaid = async () => {
+    if (!resolvedRecipientName) {
+      setErrorMsg('Please enter your full name as it should appear on the certificate.');
+      return;
+    }
     setIsProcessing(true);
     setErrorMsg(null);
     try {
-      await generateCertificate(course.id, enrollment.paymentReference);
+      await generateCertificate(course.id, enrollment.paymentReference, resolvedRecipientName);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to issue certificate.');
     } finally {
@@ -172,23 +215,27 @@ export function CertificateView() {
   };
 
   const handleFlutterwaveCheckout = async () => {
+    if (!resolvedRecipientName) {
+      setErrorMsg('Please enter your full name for your certificate before checking out.');
+      return;
+    }
     setIsProcessing(true);
     setErrorMsg(null);
     try {
       const token = await getIdToken();
-      if (!token) throw new Error('Please sign in again before checking out.');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
 
       const resp = await fetch('/api/payments/flutterwave/initiate', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers,
         body: JSON.stringify({
           courseId: course.id,
           courseTitle: course.title,
           currency: flwCurrency,
-          customerName: user.name,
+          customerName: resolvedRecipientName,
+          customerEmail: receiptEmail.trim() || user?.email || undefined,
+          guestId,
         }),
       });
       const data = await resp.json();
@@ -204,21 +251,24 @@ export function CertificateView() {
   };
 
   const handleNowPaymentsCheckout = async () => {
+    if (!resolvedRecipientName) {
+      setErrorMsg('Please enter your full name for your certificate before checking out.');
+      return;
+    }
     setIsProcessing(true);
     setErrorMsg(null);
     try {
       const token = await getIdToken();
-      if (!token) throw new Error('Please sign in again before checking out.');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
 
       const resp = await fetch('/api/payments/nowpayments/initiate', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers,
         body: JSON.stringify({
           courseId: course.id,
           courseTitle: course.title,
+          guestId,
         }),
       });
       const data = await resp.json();
@@ -245,18 +295,17 @@ export function CertificateView() {
     setErrorMsg(null);
     try {
       const token = await getIdToken();
-      if (!token) throw new Error('Please sign in again.');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
 
       const resp = await fetch('/api/payments/nowpayments/verify', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers,
         body: JSON.stringify({
           paymentId: cryptoPaymentId.trim() || undefined,
           orderId: cryptoInvoice.orderId,
           courseId: course.id,
+          guestId,
         }),
       });
       const data = await resp.json();
@@ -271,7 +320,11 @@ export function CertificateView() {
         data.amount,
         data.currency
       );
-      await generateCertificate(course.id, data.reference);
+      await generateCertificate(
+        course.id,
+        data.reference,
+        resolvedRecipientName || 'Academy Graduate'
+      );
       setSearchParams({}, { replace: true });
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Crypto verification failed.');
@@ -288,8 +341,20 @@ export function CertificateView() {
             <CheckCircle2 className="w-12 h-12 text-green-600 mx-auto mb-4" />
             <h1 className="text-2xl font-bold text-slate-900 mb-2">Payment Verified</h1>
             <p className="text-sm text-slate-600 mb-6">
-              Your payment for <strong>{course.title}</strong> is confirmed. Generate your official certificate now.
+              Your payment for <strong>{course.title}</strong> is confirmed. Enter your name and generate your official certificate.
             </p>
+            <div className="text-left mb-4">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Full Name on Certificate
+              </label>
+              <input
+                type="text"
+                value={recipientName}
+                onChange={(e) => updateRecipientName(e.target.value)}
+                placeholder="e.g. Grace Namukasa"
+                className="w-full border border-slate-300 rounded-xl py-2.5 px-3.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
             {errorMsg && (
               <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">
                 {errorMsg}
@@ -318,7 +383,7 @@ export function CertificateView() {
             </h2>
             <p className="text-sm text-slate-600 mb-6">{course.title}</p>
 
-            <div className="mb-6 pb-6 border-b border-slate-200 space-y-2 text-sm">
+            <div className="mb-6 pb-6 border-b border-slate-200 space-y-4 text-sm">
               <div className="flex justify-between">
                 <span className="text-slate-600">Certificate Verification Fee</span>
                 <span className="font-semibold text-slate-900 tabular-nums">
@@ -326,10 +391,33 @@ export function CertificateView() {
                   {config.certificatePriceUgx.toLocaleString()}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-600">Recipient</span>
-                <span className="font-semibold text-slate-900">{user.name}</span>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Full Name on Certificate *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={recipientName}
+                  onChange={(e) => updateRecipientName(e.target.value)}
+                  placeholder="Enter your full name"
+                  className="w-full border border-slate-300 rounded-xl py-2.5 px-3.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
               </div>
+              {!user && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Receipt Email (Optional)
+                  </label>
+                  <input
+                    type="email"
+                    value={receiptEmail}
+                    onChange={(e) => setReceiptEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full border border-slate-300 rounded-xl py-2.5 px-3.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              )}
             </div>
 
             {errorMsg && (
@@ -516,7 +604,7 @@ export function CertificateView() {
 
             <p className="text-lg text-slate-600 mb-4">This is to certify that</p>
             <p className="text-3xl font-bold text-blue-900 border-b-2 border-slate-200 pb-4 mb-4 mx-8 inline-block min-w-[300px]">
-              {(cert.recipientName || user.name).toUpperCase()}
+              {(cert.recipientName || recipientName || user?.name || 'Academy Graduate').toUpperCase()}
             </p>
 
             <p className="text-lg text-slate-600 mb-6">has successfully completed the course</p>

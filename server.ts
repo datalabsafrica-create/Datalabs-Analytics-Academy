@@ -106,13 +106,16 @@ async function verifyFirebaseIdToken(token: string): Promise<{ uid: string; emai
   return { uid: payload.sub, email: payload.email };
 }
 
-async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+async function optionalAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const authHeader = req.headers.authorization || "";
     if (!authHeader.startsWith("Bearer ")) {
-      return res.status(401).json({ error: "Authentication required." });
+      return next();
     }
     const token = authHeader.slice("Bearer ".length).trim();
+    if (!token) {
+      return next();
+    }
     const verified = await verifyFirebaseIdToken(token);
     req.auth = verified;
     next();
@@ -120,6 +123,39 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
     const msg = error instanceof Error ? error.message : "Unauthorized";
     return res.status(401).json({ error: msg });
   }
+}
+
+function getLearnerTag(userId: string): string {
+  return crypto.createHash("sha256").update(userId).digest("hex").slice(0, 12);
+}
+
+function resolveEffectiveLearner(
+  req: AuthenticatedRequest
+): { userId: string; email: string; userTag: string } | null {
+  if (req.auth) {
+    return {
+      userId: req.auth.uid,
+      email: req.auth.email,
+      userTag: getLearnerTag(req.auth.uid),
+    };
+  }
+
+  const rawGuestId = req.body?.guestId;
+  if (typeof rawGuestId !== "string" || !/^[a-zA-Z0-9_-]{4,64}$/.test(rawGuestId)) {
+    return null;
+  }
+
+  const rawEmail = req.body?.customerEmail;
+  const emailValid =
+    typeof rawEmail === "string" &&
+    rawEmail.length <= 160 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail.trim());
+
+  return {
+    userId: rawGuestId,
+    email: emailValid ? rawEmail.trim() : "student@data2dollars.academy",
+    userTag: getLearnerTag(rawGuestId),
+  };
 }
 
 function getSafeBaseUrl(req: Request): string {
@@ -171,8 +207,8 @@ async function startServer() {
   app.set("trust proxy", true);
   app.use(express.json({ limit: "10mb" }));
 
-  // Authenticated AI Data Analyst endpoint
-  app.post("/api/analyze-data", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  // AI Data Analyst endpoint (open to all learners without login)
+  app.post("/api/analyze-data", async (req: Request, res: Response) => {
     try {
       const { goal, dataset } = req.body;
 
@@ -231,7 +267,7 @@ ${dataset.slice(0, 100000)}`;
   // Flutterwave: Initiate Mobile Money (MTN/Airtel Uganda) + Card Checkout
   app.post(
     "/api/payments/flutterwave/initiate",
-    requireAuth,
+    optionalAuth,
     async (req: AuthenticatedRequest, res: Response) => {
       try {
         const flwSecret = process.env.FLW_SECRET_KEY;
@@ -240,6 +276,11 @@ ${dataset.slice(0, 100000)}`;
             error:
               "Flutterwave is not configured yet. Add FLW_SECRET_KEY in Settings -> Secrets to enable Mobile Money and card payments.",
           });
+        }
+
+        const learner = resolveEffectiveLearner(req);
+        if (!learner) {
+          return res.status(400).json({ error: "Missing or invalid learner identifier." });
         }
 
         const { courseId, courseTitle, currency, customerName } = req.body;
@@ -251,7 +292,7 @@ ${dataset.slice(0, 100000)}`;
         const amount =
           selectedCurrency === "UGX" ? CERTIFICATE_PRICE_UGX : CERTIFICATE_PRICE_USD;
 
-        const txRef = `d2d_flw_${req.auth!.uid.slice(0, 8)}_${courseId}_${Date.now()}`;
+        const txRef = `d2d_flw_${learner.userTag}_${courseId}_${Date.now()}`;
         const baseUrl = getSafeBaseUrl(req);
         const redirectUrl = `${baseUrl}/certificate/${encodeURIComponent(courseId)}?provider=flutterwave`;
 
@@ -269,11 +310,14 @@ ${dataset.slice(0, 100000)}`;
             payment_options:
               selectedCurrency === "UGX" ? "mobilemoneyuganda,card" : "card,mobilemoneyuganda",
             customer: {
-              email: req.auth!.email,
-              name: typeof customerName === "string" && customerName.trim() ? customerName.trim() : req.auth!.email,
+              email: learner.email,
+              name:
+                typeof customerName === "string" && customerName.trim()
+                  ? customerName.trim().slice(0, 120)
+                  : "Datalabs Graduate",
             },
             meta: {
-              userId: req.auth!.uid,
+              userId: learner.userId,
               courseId,
             },
             customizations: {
@@ -311,12 +355,17 @@ ${dataset.slice(0, 100000)}`;
   // Flutterwave: Server-side Transaction Verification
   app.post(
     "/api/payments/flutterwave/verify",
-    requireAuth,
+    optionalAuth,
     async (req: AuthenticatedRequest, res: Response) => {
       try {
         const flwSecret = process.env.FLW_SECRET_KEY;
         if (!flwSecret) {
           return res.status(503).json({ error: "Flutterwave is not configured on the server." });
+        }
+
+        const learner = resolveEffectiveLearner(req);
+        if (!learner) {
+          return res.status(400).json({ error: "Missing or invalid learner identifier." });
         }
 
         const { transactionId, txRef, courseId } = req.body;
@@ -328,7 +377,7 @@ ${dataset.slice(0, 100000)}`;
           // Check webhook cache by txRef if transactionId is absent
           if (typeof txRef === "string" && verifiedWebhooks.has(txRef)) {
             const cached = verifiedWebhooks.get(txRef)!;
-            if (cached.userId === req.auth!.uid && cached.courseId === courseId) {
+            if (cached.userId === learner.userId && cached.courseId === courseId) {
               return res.json({
                 verified: true,
                 provider: "flutterwave",
@@ -369,7 +418,7 @@ ${dataset.slice(0, 100000)}`;
           });
         }
 
-        if (tx.meta?.userId !== req.auth!.uid || tx.meta?.courseId !== courseId) {
+        if (tx.meta?.userId !== learner.userId || tx.meta?.courseId !== courseId) {
           return res.status(403).json({ error: "Transaction ownership mismatch." });
         }
 
@@ -431,7 +480,7 @@ ${dataset.slice(0, 100000)}`;
   // NOWPayments: Create Crypto Invoice (USDT, BTC, ETH, SOL)
   app.post(
     "/api/payments/nowpayments/initiate",
-    requireAuth,
+    optionalAuth,
     async (req: AuthenticatedRequest, res: Response) => {
       try {
         const npApiKey = process.env.NOWPAYMENTS_API_KEY;
@@ -442,12 +491,17 @@ ${dataset.slice(0, 100000)}`;
           });
         }
 
+        const learner = resolveEffectiveLearner(req);
+        if (!learner) {
+          return res.status(400).json({ error: "Missing or invalid learner identifier." });
+        }
+
         const { courseId, courseTitle } = req.body;
         if (typeof courseId !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(courseId)) {
           return res.status(400).json({ error: "Invalid courseId." });
         }
 
-        const orderId = `d2d_np_${req.auth!.uid.slice(0, 8)}_${courseId}_${Date.now()}`;
+        const orderId = `d2d_np_${learner.userTag}_${courseId}_${Date.now()}`;
         const baseUrl = getSafeBaseUrl(req);
 
         const npResp = await fetch("https://api.nowpayments.io/v1/invoice", {
@@ -500,7 +554,7 @@ ${dataset.slice(0, 100000)}`;
   // NOWPayments: Verify Crypto Settlement
   app.post(
     "/api/payments/nowpayments/verify",
-    requireAuth,
+    optionalAuth,
     async (req: AuthenticatedRequest, res: Response) => {
       try {
         const npApiKey = process.env.NOWPAYMENTS_API_KEY;
@@ -508,14 +562,21 @@ ${dataset.slice(0, 100000)}`;
           return res.status(503).json({ error: "NOWPayments is not configured on the server." });
         }
 
+        const learner = resolveEffectiveLearner(req);
+        if (!learner) {
+          return res.status(400).json({ error: "Missing or invalid learner identifier." });
+        }
+
         const { paymentId, orderId, courseId } = req.body;
         if (typeof courseId !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(courseId)) {
           return res.status(400).json({ error: "Invalid courseId." });
         }
 
+        const expectedOrderPrefix = `d2d_np_${learner.userTag}_${courseId}_`;
+
         if (typeof orderId === "string" && verifiedWebhooks.has(orderId)) {
           const cached = verifiedWebhooks.get(orderId)!;
-          if (!orderId.includes(req.auth!.uid.slice(0, 8))) {
+          if (!orderId.startsWith(expectedOrderPrefix)) {
             return res.status(403).json({ error: "Order ownership mismatch." });
           }
           return res.json({
@@ -559,7 +620,7 @@ ${dataset.slice(0, 100000)}`;
           });
         }
 
-        if (!tx.order_id || !tx.order_id.includes(req.auth!.uid.slice(0, 8))) {
+        if (!tx.order_id || !tx.order_id.startsWith(expectedOrderPrefix)) {
           return res.status(403).json({ error: "Payment order ownership mismatch." });
         }
 

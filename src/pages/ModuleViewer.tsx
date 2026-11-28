@@ -3,6 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import {
   ArrowLeft,
+  Award,
   CheckCircle,
   ChevronRight,
   AlertCircle,
@@ -15,7 +16,7 @@ import { getDatasetForModule } from '../lib/resourcesData';
 
 export function ModuleViewer() {
   const { courseId, moduleId } = useParams();
-  const { courses, user, enrollments, updateProgress } = useApp();
+  const { courses, activeLearnerId, enrollments, updateProgress } = useApp();
 
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [showResults, setShowResults] = useState(false);
@@ -29,7 +30,9 @@ export function ModuleViewer() {
 
   const course = courses.find((c) => c.id === courseId);
   const module = course?.modules.find((m) => m.id === moduleId);
-  const enrollment = enrollments.find((e) => e.courseId === courseId && e.userId === user?.id);
+  const enrollment = enrollments.find(
+    (e) => e.courseId === courseId && e.userId === activeLearnerId
+  );
 
   if (!course || !module) {
     return (
@@ -66,7 +69,7 @@ export function ModuleViewer() {
     const score = calculateScore();
     setShowResults(true);
 
-    if (score >= quiz.passMarkPercentage && user) {
+    if (score >= quiz.passMarkPercentage) {
       updateProgress(course.id, module.id, true);
     }
   };
@@ -147,7 +150,7 @@ ${reviewQuestions}
         </div>
 
         <div className="bg-slate-50 p-6 print:hidden">
-          <h3 className="font-bold text-slate-900 mb-4 text-sm">Module Lab Files & Offline Notes</h3>
+          <h3 className="font-bold text-slate-900 mb-4 text-sm">Module Lab Files &amp; Offline Notes</h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <button
               type="button"
@@ -278,21 +281,6 @@ ${reviewQuestions}
                 You scored {calculateScore()}% (Required: {quiz.passMarkPercentage}%)
               </p>
 
-              {!user && calculateScore() >= quiz.passMarkPercentage && (
-                <div className="bg-orange-900/30 border border-orange-500/50 p-4 rounded-xl mb-4">
-                  <p className="text-orange-300 text-sm mb-2">
-                    <AlertCircle className="w-4 h-4 inline mr-1" /> Progress is not saved while browsing
-                    anonymously.
-                  </p>
-                  <Link
-                    to="/login"
-                    className="text-xs font-bold text-white bg-orange-600 hover:bg-orange-700 px-4 py-2 rounded-lg inline-block"
-                  >
-                    Log in to save progress
-                  </Link>
-                </div>
-              )}
-
               <div className="flex flex-wrap gap-3">
                 {calculateScore() < quiz.passMarkPercentage && (
                   <button
@@ -316,12 +304,21 @@ ${reviewQuestions}
                   </Link>
                 )}
                 {calculateScore() >= quiz.passMarkPercentage && !nextModule && (
-                  <Link
-                    to={`/course/${course.id}`}
-                    className="bg-blue-600 text-white font-bold py-2.5 px-6 rounded-xl hover:bg-blue-700 inline-flex items-center transition"
-                  >
-                    Return to Course <ChevronRight className="w-4 h-4 ml-1" />
-                  </Link>
+                  <>
+                    <Link
+                      to={`/course/${course.id}`}
+                      className="bg-blue-600 text-white font-bold py-2.5 px-6 rounded-xl hover:bg-blue-700 inline-flex items-center transition"
+                    >
+                      Return to Course <ChevronRight className="w-4 h-4 ml-1" />
+                    </Link>
+                    <Link
+                      to={`/certificate/${course.id}`}
+                      className="bg-green-600 text-white font-bold py-2.5 px-6 rounded-xl hover:bg-green-700 inline-flex items-center gap-2 transition"
+                    >
+                      <Award className="w-4 h-4" />
+                      Claim Certificate
+                    </Link>
+                  </>
                 )}
               </div>
             </div>

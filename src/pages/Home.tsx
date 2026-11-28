@@ -5,7 +5,7 @@ import { ArrowRight, BookOpen, Presentation } from 'lucide-react';
 import { Course } from '../types';
 
 export function Home() {
-  const { courses, user, enrollments } = useApp();
+  const { courses, activeLearnerId, enrollments } = useApp();
 
   const flagshipCourses = courses.filter((c) => c.id.startsWith('c_phase'));
   const pbiCourses = courses.filter((c) => c.id.startsWith('c_pbi_'));
@@ -13,7 +13,9 @@ export function Home() {
   const renderCourseGrid = (list: Course[]) => (
     <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
       {list.map((course) => {
-        const isEnrolled = user && enrollments.some((e) => e.courseId === course.id && e.userId === user.id);
+        const isEnrolled = enrollments.some(
+          (e) => e.courseId === course.id && e.userId === activeLearnerId
+        );
         return (
           <div
             key={course.id}
@@ -38,7 +40,7 @@ export function Home() {
                 to={`/course/${course.id}`}
                 className="text-sm font-semibold text-blue-600 hover:text-blue-700 inline-flex items-center gap-1 whitespace-nowrap"
               >
-                <span>{isEnrolled ? 'Continue' : user ? 'View Course' : 'Explore'}</span>
+                <span>{isEnrolled ? 'Continue' : 'Start Course'}</span>
                 <ArrowRight className="w-4 h-4" />
               </Link>
             </div>
@@ -63,26 +65,17 @@ export function Home() {
             clean messy data, build SQL pipelines, design executive Power BI hubs, and pitch retainers.
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-            {!user ? (
-              <Link
-                to="/register"
-                className="bg-blue-600 text-white font-semibold py-3.5 px-8 rounded-xl hover:bg-blue-700 transition-colors whitespace-nowrap"
-              >
-                Start Learning for Free
-              </Link>
-            ) : (
-              <Link
-                to="/dashboard"
-                className="bg-blue-600 text-white font-semibold py-3.5 px-8 rounded-xl hover:bg-blue-700 transition-colors whitespace-nowrap"
-              >
-                Go to Dashboard
-              </Link>
-            )}
             <Link
               to="/curriculum"
+              className="bg-blue-600 text-white font-semibold py-3.5 px-8 rounded-xl hover:bg-blue-700 transition-colors whitespace-nowrap"
+            >
+              Start Learning for Free
+            </Link>
+            <Link
+              to="/dashboard"
               className="border border-slate-600 text-slate-100 font-semibold py-3.5 px-8 rounded-xl hover:bg-slate-800 transition-colors whitespace-nowrap"
             >
-              View 24-Week Roadmap
+              My Learning Dashboard
             </Link>
           </div>
         </div>

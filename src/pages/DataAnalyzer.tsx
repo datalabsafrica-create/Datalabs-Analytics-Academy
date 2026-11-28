@@ -20,16 +20,16 @@ export function DataAnalyzer() {
 
     try {
       const token = await getIdToken();
-      if (!token) {
-        throw new Error('Please sign in to use the AI Analyst.');
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
       }
 
       const response = await fetch('/api/analyze-data', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers,
         body: JSON.stringify({ goal, dataset }),
       });
 
@@ -64,7 +64,7 @@ export function DataAnalyzer() {
           <h2 className="text-xl font-bold text-slate-900 mb-6 flex items-center">
             <Search className="w-5 h-5 mr-2 text-blue-600" /> New Analysis
           </h2>
-          
+
           <form onSubmit={handleAnalyze} className="space-y-6">
             <div>
               <label className="block text-sm font-bold text-slate-700 mb-2">
@@ -79,7 +79,7 @@ export function DataAnalyzer() {
                 required
               />
             </div>
-            
+
             <div>
               <label className="block text-sm font-bold text-slate-700 mb-2">
                 Dataset (CSV, JSON, or Tabular text)
@@ -108,7 +108,7 @@ export function DataAnalyzer() {
                 </>
               )}
             </button>
-            
+
             {error && (
               <div className="p-4 bg-red-50 text-red-700 rounded-xl flex items-start border border-red-100">
                 <AlertCircle className="w-5 h-5 mr-2 mt-0.5 flex-shrink-0" />
@@ -122,7 +122,7 @@ export function DataAnalyzer() {
           <h2 className="text-xl font-bold text-white mb-6 flex items-center">
             Analysis Results
           </h2>
-          
+
           <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar">
             {analysis ? (
               <div className="prose prose-invert max-w-none prose-h3:text-blue-400 prose-a:text-blue-400">
