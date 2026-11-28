@@ -1,12 +1,15 @@
 import { AppDatabase, Course } from "../types";
+import { moduleQuizzes } from "./quizzes";
 
-export const defaultCourses: Course[] = [
+const SEED_TIMESTAMP = 1735689600000;
+
+const rawCourses: Course[] = [
   {
     id: "c_phase1",
     title: "Phase 1: Foundations (Data Fluency & Excel Pro)",
     description: "Focus on cleaning, organizing, and basic analysis to build a solid data foundation.",
     price: 99.99,
-    createdAt: Date.now(),
+    createdAt: SEED_TIMESTAMP,
     modules: [
       {
         id: "m_1",
@@ -323,7 +326,7 @@ Clients don't care about your Excel skills; they care about the finished product
     title: "Phase 2: Data Extraction (SQL Mastery)",
     description: "Focus on querying databases and managing relational data to extract actionable insights.",
     price: 149.99,
-    createdAt: Date.now(),
+    createdAt: SEED_TIMESTAMP,
     modules: [
       {
         id: "m_7",
@@ -613,7 +616,7 @@ In Capstone 2, you transition from "writing queries" to "building data pipelines
     title: "Phase 3: Visual Intelligence (Power BI Storytelling)",
     description: "Focus on interactive dashboards, KPIs, and stakeholder presentation.",
     price: 199.99,
-    createdAt: Date.now(),
+    createdAt: SEED_TIMESTAMP,
     modules: [
       {
         id: "m_13",
@@ -906,7 +909,7 @@ Clients don't buy Power BI Desktop files; they buy operational systems. A report
     title: "Phase 4: Monetization & Career Launch",
     description: "Focus on freelancing, proposal writing, and building an automated consulting business.",
     price: 249.99,
-    createdAt: Date.now(),
+    createdAt: SEED_TIMESTAMP,
     modules: [
       {
         id: "m_19",
@@ -1201,7 +1204,7 @@ This is the culmination of Datalabs Analytics Academy. You are not just building
     title: "Phase 1: Architecture & Modeling",
     description: "Build robust, scalable data models that serve as the foundation for executive reporting.",
     price: 99.99,
-    createdAt: Date.now(),
+    createdAt: SEED_TIMESTAMP,
     modules: [
       {
         id: "m_pbi_1",
@@ -1306,7 +1309,7 @@ Data from the real world is notoriously dirty. Erroneous timestamps, nested JSON
     title: "Phase 2: DAX Formula Mastery",
     description: "Write dynamic, complex calculations that answer high-level business questions.",
     price: 149.99,
-    createdAt: Date.now(),
+    createdAt: SEED_TIMESTAMP,
     modules: [
       {
         id: "m_pbi_3",
@@ -1409,7 +1412,7 @@ Time is the universal axis of business performance. Every board meeting revolves
     title: "Phase 3: Visual Storytelling & UI",
     description: "Design applications that non-technical users actually want to use.",
     price: 199.99,
-    createdAt: Date.now(),
+    createdAt: SEED_TIMESTAMP,
     modules: [
       {
         id: "m_pbi_5",
@@ -1513,7 +1516,7 @@ Modern organizations expect software, not static PDFs. If a user cannot slice, d
     title: "Phase 4: Deployment & Monetization",
     description: "Secure, publish, and sell your reporting infrastructure.",
     price: 249.99,
-    createdAt: Date.now(),
+    createdAt: SEED_TIMESTAMP,
     modules: [
       {
         id: "m_pbi_7",
@@ -1614,6 +1617,14 @@ A dashboard is built once, but business logic evolves forever. A common trap is 
   }
 ];
 
+export const defaultCourses: Course[] = rawCourses.map((course) => ({
+  ...course,
+  modules: course.modules.map((mod) => ({
+    ...mod,
+    quiz: moduleQuizzes[mod.id] ?? mod.quiz,
+  })),
+}));
+
 export const initialDbState: AppDatabase = {
   users: [
     {
@@ -1621,7 +1632,7 @@ export const initialDbState: AppDatabase = {
       email: "admin@data2dollars.com",
       name: "System Admin",
       role: "admin",
-      createdAt: Date.now()
+      createdAt: SEED_TIMESTAMP
     }
   ],
   courses: defaultCourses,

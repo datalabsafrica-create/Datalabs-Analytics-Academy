@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { Database, TrendingUp, Search, AlertCircle } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import { useApp } from '../context/AppContext';
 
 export function DataAnalyzer() {
+  const { getIdToken } = useApp();
   const [goal, setGoal] = useState('');
   const [dataset, setDataset] = useState('');
   const [analysis, setAnalysis] = useState<string | null>(null);
@@ -17,9 +19,17 @@ export function DataAnalyzer() {
     setError(null);
 
     try {
+      const token = await getIdToken();
+      if (!token) {
+        throw new Error('Please sign in to use the AI Analyst.');
+      }
+
       const response = await fetch('/api/analyze-data', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({ goal, dataset }),
       });
 
@@ -30,8 +40,8 @@ export function DataAnalyzer() {
       }
 
       setAnalysis(data.analysis);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to analyze data');
     } finally {
       setIsLoading(false);
     }

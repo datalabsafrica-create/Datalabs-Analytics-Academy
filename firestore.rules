@@ -1,0 +1,271 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection validation probe (read-only)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Global Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdminEmail() {
+      return isVerified() && request.auth.token.email == 'cm776773934@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdminEmail() || (
+        isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Validation Blueprints
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.role is string && data.role in ['student', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCompletedModules(modules) {
+      return modules is list
+        && modules.size() <= 30
+        && (modules.size() == 0 || (modules[0] is string && modules[0].size() >= 1 && modules[0].size() <= 32));
+    }
+
+    function isValidEnrollment(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'courseId', 'progress', 'completedModules',
+          'isCompleted', 'isPaidForCertificate', 'paymentProvider',
+          'paymentReference', 'enrolledAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'courseId', 'progress', 'completedModules',
+          'isCompleted', 'isPaidForCertificate', 'paymentProvider',
+          'paymentReference', 'enrolledAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && isValidId(data.courseId) && data.courseId.size() <= 64
+        && data.progress is number && data.progress >= 0 && data.progress <= 100
+        && isValidCompletedModules(data.completedModules)
+        && data.isCompleted is bool
+        && data.isPaidForCertificate is bool
+        && data.paymentProvider is string && data.paymentProvider in ['none', 'flutterwave', 'nowpayments']
+        && data.paymentReference is string && data.paymentReference.size() <= 128
+        && data.enrolledAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentRecord(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'courseId', 'provider', 'reference',
+          'amount', 'currency', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'courseId', 'provider', 'reference',
+          'amount', 'currency', 'status', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && isValidId(data.courseId) && data.courseId.size() <= 64
+        && data.provider is string && data.provider in ['flutterwave', 'nowpayments']
+        && isValidId(data.reference) && data.reference.size() >= 6 && data.reference.size() <= 128
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 12
+        && data.status is string && data.status == 'verified'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCertificate(data) {
+      return data.keys().hasAll([
+          'id', 'courseId', 'courseTitle', 'userId',
+          'recipientName', 'paymentReference', 'issuedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'courseId', 'courseTitle', 'userId',
+          'recipientName', 'paymentReference', 'issuedAt'
+        ])
+        && isValidId(data.id) && data.id.size() >= 6 && data.id.size() <= 64
+        && isValidId(data.courseId) && data.courseId.size() <= 64
+        && data.courseTitle is string && data.courseTitle.size() >= 3 && data.courseTitle.size() <= 160
+        && isValidId(data.userId)
+        && data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 120
+        && isValidId(data.paymentReference) && data.paymentReference.size() >= 6 && data.paymentReference.size() <= 128
+        && data.issuedAt is timestamp;
+    }
+
+    // Users Collection (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrappedAdminEmail() || (isVerified() && resource.data.uid == request.auth.uid);
+
+      allow create: if isSignedIn() && isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'student' || isAdmin());
+
+      allow update: if isSignedIn() && isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Admins Collection
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrappedAdminEmail();
+      allow create, update: if isValidId(userId) && isAdmin() && isValidAdminRecord(incoming()) && incoming().createdAt == request.time;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Enrollments Collection (Keyed as {userId}_{courseId})
+    match /enrollments/{enrollmentId} {
+      allow get: if isValidId(enrollmentId) && (
+        isAdmin()
+        || (isVerified() && resource == null && enrollmentId.matches('^' + request.auth.uid + '_.*'))
+        || (isVerified() && resource != null && resource.data.userId == request.auth.uid)
+      );
+
+      allow list: if isBootstrappedAdminEmail() || (isVerified() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() && isVerified()
+        && isValidId(enrollmentId)
+        && isValidEnrollment(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().id == enrollmentId
+        && enrollmentId == (request.auth.uid + '_' + incoming().courseId)
+        && incoming().progress == 0
+        && incoming().completedModules.size() == 0
+        && incoming().isCompleted == false
+        && incoming().isPaidForCertificate == false
+        && incoming().paymentProvider == 'none'
+        && incoming().paymentReference == ''
+        && incoming().enrolledAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() && isVerified()
+        && isValidId(enrollmentId)
+        && isValidEnrollment(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().courseId == existing().courseId
+        && incoming().enrolledAt == existing().enrolledAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().userId)
+            && incoming().isPaidForCertificate == existing().isPaidForCertificate
+            && incoming().paymentProvider == existing().paymentProvider
+            && incoming().paymentReference == existing().paymentReference
+            && incoming().diff(existing()).affectedKeys().hasOnly(['completedModules', 'progress', 'isCompleted', 'updatedAt'])
+          )
+          || (
+            isOwner(existing().userId)
+            && existing().isCompleted == true
+            && existing().isPaidForCertificate == false
+            && incoming().isPaidForCertificate == true
+            && incoming().paymentProvider in ['flutterwave', 'nowpayments']
+            && isValidId(incoming().paymentReference)
+            && incoming().paymentReference.size() >= 6
+            && existsAfter(/databases/$(database)/documents/payments/$(incoming().paymentReference))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isPaidForCertificate', 'paymentProvider', 'paymentReference', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(enrollmentId) && isAdmin();
+    }
+
+    // Payments Audit Ledger
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isVerified() && resource.data.userId == request.auth.uid));
+      allow list: if isBootstrappedAdminEmail() || (isVerified() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() && isVerified()
+        && isValidId(paymentId)
+        && isValidPaymentRecord(incoming())
+        && incoming().id == paymentId
+        && incoming().reference == paymentId
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/enrollments/$(request.auth.uid + '_' + incoming().courseId));
+
+      allow update, delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    // Certificates Collection
+    match /certificates/{certId} {
+      allow get: if isValidId(certId) && (isAdmin() || (isVerified() && resource.data.userId == request.auth.uid));
+      allow list: if isBootstrappedAdminEmail() || (isVerified() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() && isVerified()
+        && isValidId(certId)
+        && isValidCertificate(incoming())
+        && incoming().id == certId
+        && incoming().userId == request.auth.uid
+        && incoming().issuedAt == request.time
+        && exists(/databases/$(database)/documents/enrollments/$(request.auth.uid + '_' + incoming().courseId))
+        && get(/databases/$(database)/documents/enrollments/$(request.auth.uid + '_' + incoming().courseId)).data.isPaidForCertificate == true;
+
+      allow update, delete: if isValidId(certId) && isAdmin();
+    }
+  }
+}
